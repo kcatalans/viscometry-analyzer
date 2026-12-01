@@ -14,20 +14,19 @@ from pathlib import Path
 st.set_page_config(
     page_title="Viscometry Analyzer",
     page_icon="📉",
-    layout="wide"
+    layout="wide",
 )
 
 st.title("Viscometry Analyzer")
 
 st.write(
     "Upload a Kinexus/rSpace viscometry CSV to analyze viscosity, "
-    "shear stress, flow behavior, and approximately "
-    "constant-viscosity ranges."
+    "shear stress, flow behavior, and constant-viscosity ranges."
 )
 
 
 # ============================================================
-# COLUMN NAMES
+# INTERNAL COLUMN NAMES
 # ============================================================
 
 POINT_COL = "Point Index"
@@ -35,7 +34,6 @@ SAMPLE_COL = "Sample Description"
 
 TIME_SEQUENCE_COL = "Time (sequence)(s)"
 TIME_ACTION_COL = "Time (action)(s)"
-
 TEMPERATURE_COL = "Temperature(°C)"
 
 SHEAR_STRESS_COL = "Shear stress(Pa)"
@@ -44,20 +42,19 @@ VISCOSITY_COL = "Shear viscosity(Pa s)"
 
 NORMAL_FORCE_COL = "Normal force(N)"
 NORMAL_STRESS_COL = "First normal stress difference(Pa)"
-
 GAP_COL = "Gap(mm)"
 TORQUE_COL = "Torque(N m)"
-
 ANGULAR_VELOCITY_COL = "Angular velocity(rad/s)"
 STEADY_STATE_COL = "Steady state"
 POSITION_COL = "Absolute position(rad)"
 
 
 # ============================================================
-# TEXT NORMALIZATION
+# CSV FUNCTIONS
 # ============================================================
 
 def normalize_text(value):
+    """Normalize special characters frequently used by rSpace."""
 
     text = str(value)
 
@@ -68,84 +65,49 @@ def normalize_text(value):
         "–": "-",
         "⁻": "-",
         "¹": "1",
-        "·": " "
+        "·": " ",
     }
 
     for old, new in replacements.items():
         text = text.replace(old, new)
 
-    return " ".join(
-        text.split()
-    ).strip()
+    return " ".join(text.split()).strip()
 
-
-# ============================================================
-# STANDARDIZE RSPACE COLUMN NAMES
-# ============================================================
 
 def canonicalize_column_name(column):
+    """Map different rSpace column spellings to standard names."""
 
     original = normalize_text(column)
+    compact = original.lower().replace(" ", "")
 
-    compact = (
-        original
-        .lower()
-        .replace(" ", "")
-    )
-
-    if compact in {
-        "pointindex",
-        "point",
-        "index"
-    }:
+    if compact in {"pointindex", "point", "index"}:
         return POINT_COL
 
     if compact == "sampledescription":
         return SAMPLE_COL
 
-    if compact in {
-        "time(sequence)(s)",
-        "time(sequence)s"
-    }:
+    if compact in {"time(sequence)(s)", "time(sequence)s"}:
         return TIME_SEQUENCE_COL
 
-    if compact in {
-        "time(action)(s)",
-        "time(action)s"
-    }:
+    if compact in {"time(action)(s)", "time(action)s"}:
         return TIME_ACTION_COL
 
-    if compact in {
-        "temperature(°c)",
-        "temperature(c)"
-    }:
+    if compact in {"temperature(°c)", "temperature(c)"}:
         return TEMPERATURE_COL
 
-    if compact.startswith(
-        "shearstress"
-    ):
+    if compact.startswith("shearstress"):
         return SHEAR_STRESS_COL
 
-    if compact.startswith(
-        "shearrate"
-    ):
+    if compact.startswith("shearrate"):
         return SHEAR_RATE_COL
 
-    if (
-        compact.startswith("shearviscosity")
-        or
-        compact.startswith("viscosity")
-    ):
+    if compact.startswith("shearviscosity"):
         return VISCOSITY_COL
 
-    if compact.startswith(
-        "normalforce"
-    ):
+    if compact.startswith("normalforce"):
         return NORMAL_FORCE_COL
 
-    if compact.startswith(
-        "firstnormalstressdifference"
-    ):
+    if compact.startswith("firstnormalstressdifference"):
         return NORMAL_STRESS_COL
 
     if compact.startswith("gap"):
@@ -154,507 +116,290 @@ def canonicalize_column_name(column):
     if compact.startswith("torque"):
         return TORQUE_COL
 
-    if compact.startswith(
-        "angularvelocity"
-    ):
+    if compact.startswith("angularvelocity"):
         return ANGULAR_VELOCITY_COL
 
-    if compact in {
-        "steadystate",
-        "steady-state"
-    }:
+    if compact in {"steadystate", "steady-state"}:
         return STEADY_STATE_COL
 
-    if compact.startswith(
-        "absoluteposition"
-    ):
+    if compact.startswith("absoluteposition"):
         return POSITION_COL
 
     return original
 
 
-# ============================================================
-# DECODE CSV
-# ============================================================
-
 def decode_uploaded_file(uploaded_file):
+    """Read common rSpace file encodings."""
 
-    raw = uploaded_file.getvalue()
+    raw_data = uploaded_file.getvalue()
 
-    encodings = [
-        "utf-8-sig",
-        "utf-8",
-        "cp1252",
-        "latin1"
-    ]
-
-    for encoding in encodings:
-
+    for encoding in ["utf-8-sig", "utf-8", "cp1252", "latin1"]:
         try:
-            return raw.decode(
-                encoding
-            )
-
+            return raw_data.decode(encoding)
         except UnicodeDecodeError:
-            pass
+            continue
 
-    raise ValueError(
-        "The CSV encoding could not be identified."
-    )
+    raise ValueError("The CSV encoding could not be identified.")
 
-
-# ============================================================
-# FIND VISCOMETRY TABLE
-# ============================================================
 
 def find_viscometry_header(lines):
+    """Locate the correct viscometry table in an rSpace CSV."""
 
-    for i, line in enumerate(lines):
+    for index, line in enumerate(lines):
 
-        normalized = (
-            normalize_text(line)
-            .lower()
-        )
+        normalized = normalize_text(line).lower()
 
         required_terms = [
             "point index",
             "shear rate",
             "shear stress",
-            "shear viscosity"
+            "shear viscosity",
         ]
 
-        if all(
-            term in normalized
-            for term in required_terms
-        ):
-            return i
+        if all(term in normalized for term in required_terms):
+            return index
 
     return None
 
 
-# ============================================================
-# READ VISCOMETRY CSV
-# ============================================================
-
 def read_viscometry_csv(uploaded_file):
+    """Read the table containing the flow-curve data."""
 
-    text = decode_uploaded_file(
-        uploaded_file
-    )
-
+    text = decode_uploaded_file(uploaded_file)
     lines = text.splitlines()
 
-    header_index = find_viscometry_header(
-        lines
-    )
+    header_index = find_viscometry_header(lines)
 
     if header_index is None:
-
         raise ValueError(
-            "No table containing shear rate, "
-            "shear stress, and shear viscosity "
-            "was found."
+            "No table containing shear rate, shear stress, "
+            "and shear viscosity was found."
         )
 
-    table_text = "\n".join(
-        lines[header_index:]
-    )
+    table_text = "\n".join(lines[header_index:])
 
-    df = pd.read_csv(
+    dataframe = pd.read_csv(
         StringIO(table_text),
         sep=";",
         dtype=str,
-        engine="python"
+        engine="python",
     )
 
-    df.columns = [
+    dataframe.columns = [
         canonicalize_column_name(column)
-        for column in df.columns
+        for column in dataframe.columns
     ]
 
-    df = df.dropna(
-        how="all"
-    )
+    dataframe = dataframe.dropna(how="all")
 
-    # Remove repeated header rows
-    if POINT_COL in df.columns:
+    if POINT_COL in dataframe.columns:
 
         repeated_header = (
-            df[POINT_COL]
+            dataframe[POINT_COL]
             .astype(str)
             .str.strip()
             .str.lower()
             .eq("point index")
         )
 
-        df = df.loc[
-            ~repeated_header
-        ].copy()
+        dataframe = dataframe.loc[~repeated_header].copy()
 
-    return df
+    return dataframe
 
-
-# ============================================================
-# CONVERT NUMERIC DATA
-# ============================================================
 
 def convert_numeric(series):
+    """Convert decimal commas and scientific notation to numbers."""
 
     cleaned = (
-        series
-        .astype(str)
+        series.astype(str)
         .str.strip()
-        .str.replace(
-            "\u00a0",
-            "",
-            regex=False
-        )
-        .str.replace(
-            ",",
-            ".",
-            regex=False
-        )
+        .str.replace("\u00a0", "", regex=False)
+        .str.replace(",", ".", regex=False)
         .replace(
             {
                 "": np.nan,
                 "nan": np.nan,
-                "None": np.nan
+                "None": np.nan,
             }
         )
     )
 
-    return pd.to_numeric(
-        cleaned,
-        errors="coerce"
-    )
+    return pd.to_numeric(cleaned, errors="coerce")
 
 
-# ============================================================
-# CLEAN DATA
-# ============================================================
+def clean_data(dataframe):
+    """Convert columns to numeric and remove invalid rows."""
 
-def clean_data(df):
-
-    result = df.copy()
+    result = dataframe.copy()
 
     numeric_columns = [
-
         POINT_COL,
-
         TIME_SEQUENCE_COL,
         TIME_ACTION_COL,
-
         TEMPERATURE_COL,
-
         SHEAR_STRESS_COL,
         SHEAR_RATE_COL,
         VISCOSITY_COL,
-
         NORMAL_FORCE_COL,
         NORMAL_STRESS_COL,
-
         GAP_COL,
         TORQUE_COL,
-
         ANGULAR_VELOCITY_COL,
         STEADY_STATE_COL,
-        POSITION_COL
+        POSITION_COL,
     ]
 
     for column in numeric_columns:
-
         if column in result.columns:
-
-            result[column] = convert_numeric(
-                result[column]
-            )
+            result[column] = convert_numeric(result[column])
 
     result = result.dropna(
         subset=[
             SHEAR_RATE_COL,
             SHEAR_STRESS_COL,
-            VISCOSITY_COL
+            VISCOSITY_COL,
         ]
     )
 
     result = result[
-        (
-            result[SHEAR_RATE_COL] > 0
-        )
-        &
-        (
-            result[SHEAR_STRESS_COL] > 0
-        )
-        &
-        (
-            result[VISCOSITY_COL] > 0
-        )
+        (result[SHEAR_RATE_COL] > 0)
+        & (result[SHEAR_STRESS_COL] > 0)
+        & (result[VISCOSITY_COL] > 0)
     ]
 
-    # Remove duplicate table if rSpace exported
-    # the same measurement twice
     result = result.drop_duplicates(
         subset=[
             SHEAR_RATE_COL,
             SHEAR_STRESS_COL,
-            VISCOSITY_COL
+            VISCOSITY_COL,
         ]
     )
 
     result = (
         result
-        .sort_values(
-            SHEAR_RATE_COL
-        )
-        .reset_index(
-            drop=True
-        )
+        .sort_values(SHEAR_RATE_COL)
+        .reset_index(drop=True)
     )
 
     return result
 
 
 # ============================================================
-# LINEAR REGRESSION
+# ANALYSIS FUNCTIONS
 # ============================================================
 
-def linear_fit(x, y):
+def linear_fit(x_values, y_values):
+    """Perform ordinary least-squares linear regression."""
 
-    x = np.asarray(
-        x,
-        dtype=float
-    )
+    x_values = np.asarray(x_values, dtype=float)
+    y_values = np.asarray(y_values, dtype=float)
 
-    y = np.asarray(
-        y,
-        dtype=float
-    )
+    slope, intercept = np.polyfit(x_values, y_values, 1)
 
-    slope, intercept = np.polyfit(
-        x,
-        y,
-        1
-    )
+    predicted = intercept + slope * x_values
 
-    predicted = (
-        intercept
-        + slope * x
-    )
+    residual_sum = np.sum((y_values - predicted) ** 2)
+    total_sum = np.sum((y_values - np.mean(y_values)) ** 2)
 
-    ss_res = np.sum(
-        (
-            y
-            - predicted
-        ) ** 2
-    )
-
-    ss_tot = np.sum(
-        (
-            y
-            - np.mean(y)
-        ) ** 2
-    )
-
-    if ss_tot == 0:
-
+    if total_sum == 0:
         r_squared = 1.0
-
     else:
+        r_squared = 1 - residual_sum / total_sum
 
-        r_squared = (
-            1
-            - ss_res / ss_tot
-        )
+    return slope, intercept, predicted, r_squared
 
-    return (
-        slope,
-        intercept,
-        predicted,
-        r_squared
+
+def power_law_fit(dataframe):
+    """
+    Fit:
+        shear stress = K × shear rate^n
+    """
+
+    shear_rate = dataframe[SHEAR_RATE_COL].to_numpy(dtype=float)
+    shear_stress = dataframe[SHEAR_STRESS_COL].to_numpy(dtype=float)
+
+    slope, intercept, _, r_squared = linear_fit(
+        np.log10(shear_rate),
+        np.log10(shear_stress),
     )
 
-
-# ============================================================
-# POWER-LAW MODEL
-# ============================================================
-
-def power_law_fit(df):
-
-    rate = df[
-        SHEAR_RATE_COL
-    ].to_numpy(
-        dtype=float
-    )
-
-    stress = df[
-        SHEAR_STRESS_COL
-    ].to_numpy(
-        dtype=float
-    )
-
-    log_rate = np.log10(
-        rate
-    )
-
-    log_stress = np.log10(
-        stress
-    )
-
-    (
-        n,
-        log_k,
-        _,
-        r_squared
-    ) = linear_fit(
-        log_rate,
-        log_stress
-    )
-
-    K = 10 ** log_k
+    flow_index = slope
+    consistency_index = 10 ** intercept
 
     predicted_stress = (
-        K
-        * rate ** n
+        consistency_index
+        * shear_rate ** flow_index
     )
 
     return {
-
-        "K": float(K),
-
-        "n": float(n),
-
-        "r2": float(
-            r_squared
-        ),
-
-        "predicted": predicted_stress
+        "K": float(consistency_index),
+        "n": float(flow_index),
+        "r2": float(r_squared),
+        "predicted": predicted_stress,
     }
 
 
-# ============================================================
-# FLOW CLASSIFICATION
-# ============================================================
-
 def classify_flow(
-    n,
+    flow_index,
     r_squared,
-    tolerance,
-    minimum_r_squared
+    newtonian_tolerance,
+    minimum_r_squared,
 ):
+    """Classify the observed flow behavior."""
 
-    if (
-        r_squared
-        < minimum_r_squared
-    ):
-
+    if r_squared < minimum_r_squared:
         return (
             "Inconclusive",
-            "The power-law fit does not "
-            "meet the selected minimum R²."
+            "The power-law fit does not meet the selected minimum R².",
         )
 
-    lower_limit = (
-        1
-        - tolerance
-    )
+    lower_limit = 1 - newtonian_tolerance
+    upper_limit = 1 + newtonian_tolerance
 
-    upper_limit = (
-        1
-        + tolerance
-    )
-
-    if (
-        lower_limit
-        <= n
-        <= upper_limit
-    ):
-
+    if lower_limit <= flow_index <= upper_limit:
         return (
             "Approximately Newtonian",
-            "The flow index is within "
-            "the selected interval around n = 1."
+            "The flow index is within the selected interval around n = 1.",
         )
 
-    elif n < lower_limit:
-
+    if flow_index < lower_limit:
         return (
             "Shear-thinning",
-            "The flow index is below the "
-            "selected Newtonian interval."
+            "The flow index is below the selected Newtonian interval.",
         )
 
-    else:
-
-        return (
-            "Shear-thickening",
-            "The flow index is above the "
-            "selected Newtonian interval."
-        )
+    return (
+        "Shear-thickening",
+        "The flow index is above the selected Newtonian interval.",
+    )
 
 
-# ============================================================
-# FIND CONSTANT-VISCOSITY RANGE
-# ============================================================
-
-def find_plateau(
-    df,
+def find_constant_viscosity_range(
+    dataframe,
     minimum_points,
     maximum_cv,
-    maximum_absolute_slope
+    maximum_absolute_slope,
 ):
+    """Find the widest interval with approximately constant viscosity."""
 
-    rate = df[
-        SHEAR_RATE_COL
-    ].to_numpy(
-        dtype=float
-    )
+    shear_rate = dataframe[SHEAR_RATE_COL].to_numpy(dtype=float)
+    viscosity = dataframe[VISCOSITY_COL].to_numpy(dtype=float)
 
-    viscosity = df[
-        VISCOSITY_COL
-    ].to_numpy(
-        dtype=float
-    )
+    best_result = None
 
-    best = None
+    for start in range(len(dataframe)):
 
-    number_of_rows = len(
-        df
-    )
+        first_end = start + minimum_points - 1
 
-    for start in range(
-        number_of_rows
-    ):
+        for end in range(first_end, len(dataframe)):
 
-        first_possible_end = (
-            start
-            + minimum_points
-            - 1
-        )
+            segment_rate = shear_rate[start:end + 1]
+            segment_viscosity = viscosity[start:end + 1]
 
-        for end in range(
-            first_possible_end,
-            number_of_rows
-        ):
-
-            segment_rate = rate[
-                start:end + 1
-            ]
-
-            segment_viscosity = viscosity[
-                start:end + 1
-            ]
-
-            mean_viscosity = float(
-                np.mean(
-                    segment_viscosity
-                )
-            )
+            mean_viscosity = float(np.mean(segment_viscosity))
 
             sd_viscosity = float(
-                np.std(
-                    segment_viscosity,
-                    ddof=1
-                )
+                np.std(segment_viscosity, ddof=1)
             )
 
             cv_percent = (
@@ -663,31 +408,14 @@ def find_plateau(
                 * 100
             )
 
-            (
-                slope,
-                _,
-                _,
-                r_squared
-            ) = linear_fit(
-
-                np.log10(
-                    segment_rate
-                ),
-
-                np.log10(
-                    segment_viscosity
-                )
+            slope, _, _, r_squared = linear_fit(
+                np.log10(segment_rate),
+                np.log10(segment_viscosity),
             )
 
             meets_criteria = (
-
-                cv_percent
-                <= maximum_cv
-
-                and
-
-                abs(slope)
-                <= maximum_absolute_slope
+                cv_percent <= maximum_cv
+                and abs(slope) <= maximum_absolute_slope
             )
 
             if not meets_criteria:
@@ -701,134 +429,66 @@ def find_plateau(
             )
 
             candidate = {
-
-                "start": start,
-
-                "end": end,
-
-                "min_rate": float(
-                    segment_rate[0]
-                ),
-
-                "max_rate": float(
-                    segment_rate[-1]
-                ),
-
-                "mean": mean_viscosity,
-
-                "sd": sd_viscosity,
-
-                "cv": float(
-                    cv_percent
-                ),
-
-                "slope": float(
-                    slope
-                ),
-
-                "r2": float(
-                    r_squared
-                ),
-
-                "points": len(
-                    segment_viscosity
-                ),
-
-                "span": log_span
+                "minimum_rate": float(segment_rate[0]),
+                "maximum_rate": float(segment_rate[-1]),
+                "mean_viscosity": mean_viscosity,
+                "sd_viscosity": sd_viscosity,
+                "cv_percent": float(cv_percent),
+                "log_slope": float(slope),
+                "slope_r2": float(r_squared),
+                "points": len(segment_viscosity),
+                "log_span": log_span,
             }
 
-            if best is None:
+            if best_result is None:
+                best_result = candidate
 
-                best = candidate
-
-            elif (
-                candidate["span"]
-                > best["span"]
-            ):
-
-                best = candidate
+            elif candidate["log_span"] > best_result["log_span"]:
+                best_result = candidate
 
             elif (
                 np.isclose(
-                    candidate["span"],
-                    best["span"]
+                    candidate["log_span"],
+                    best_result["log_span"],
                 )
-                and
-                candidate["points"]
-                > best["points"]
+                and candidate["points"] > best_result["points"]
             ):
+                best_result = candidate
 
-                best = candidate
-
-    return best
+    return best_result
 
 
-# ============================================================
-# REFERENCE SHEAR RATE
-# ============================================================
-
-def nearest_value(
-    df,
-    target
-):
+def nearest_shear_rate(dataframe, target_rate):
+    """Return values nearest a requested shear rate."""
 
     index = (
-        df[SHEAR_RATE_COL]
-        - target
+        dataframe[SHEAR_RATE_COL]
+        - target_rate
     ).abs().idxmin()
 
-    row = df.loc[
-        index
-    ]
+    row = dataframe.loc[index]
 
     return {
-
-        "target": target,
-
-        "rate": float(
-            row[
-                SHEAR_RATE_COL
-            ]
-        ),
-
-        "viscosity": float(
-            row[
-                VISCOSITY_COL
-            ]
-        ),
-
-        "stress": float(
-            row[
-                SHEAR_STRESS_COL
-            ]
-        )
+        "target_rate": float(target_rate),
+        "measured_rate": float(row[SHEAR_RATE_COL]),
+        "viscosity": float(row[VISCOSITY_COL]),
+        "stress": float(row[SHEAR_STRESS_COL]),
     }
 
 
-# ============================================================
-# PNG EXPORT
-# ============================================================
-
-def create_png(
-    figure
-):
+def create_png(figure):
+    """Create a 300-dpi PNG buffer."""
 
     buffer = BytesIO()
 
     figure.savefig(
-
         buffer,
-
         format="png",
-
         dpi=300,
-
-        bbox_inches="tight"
+        bbox_inches="tight",
     )
 
-    buffer.seek(
-        0
-    )
+    buffer.seek(0)
 
     return buffer
 
@@ -838,128 +498,68 @@ def create_png(
 # ============================================================
 
 uploaded_file = st.file_uploader(
-
     "Upload Kinexus/rSpace viscometry CSV",
-
-    type=[
-        "csv"
-    ]
+    type=["csv"],
 )
 
 
 if uploaded_file is not None:
 
-    # ========================================================
-    # IMPORT CSV
-    # ========================================================
-
     try:
-
-        raw_df = read_viscometry_csv(
-            uploaded_file
-        )
+        raw_dataframe = read_viscometry_csv(uploaded_file)
 
     except Exception as error:
-
-        st.error(
-            "The viscometry table could not be read."
-        )
-
-        st.code(
-            str(error)
-        )
-
+        st.error("The viscometry table could not be read.")
+        st.code(str(error))
         st.stop()
 
-
-    # ========================================================
-    # CHECK REQUIRED COLUMNS
-    # ========================================================
-
     required_columns = [
-
         SHEAR_RATE_COL,
-
         SHEAR_STRESS_COL,
-
-        VISCOSITY_COL
+        VISCOSITY_COL,
     ]
 
     missing_columns = [
-
         column
-
-        for column
-        in required_columns
-
-        if column
-        not in raw_df.columns
+        for column in required_columns
+        if column not in raw_dataframe.columns
     ]
 
     if missing_columns:
 
-        st.error(
-            "Required columns are missing:"
-        )
+        st.error("Required columns are missing:")
 
         for column in missing_columns:
+            st.write(f"- {column}")
 
-            st.write(
-                f"- {column}"
-            )
-
-        st.write(
-            "Detected columns:"
-        )
-
-        st.write(
-            raw_df.columns.tolist()
-        )
+        st.write("Detected columns:")
+        st.write(raw_dataframe.columns.tolist())
 
         st.stop()
 
+    dataframe = clean_data(raw_dataframe)
 
-    # ========================================================
-    # CLEAN DATA
-    # ========================================================
-
-    df = clean_data(
-        raw_df
-    )
-
-    if len(df) < 3:
-
+    if len(dataframe) < 3:
         st.error(
-            "At least three complete positive "
-            "data points are required."
+            "At least three complete positive data points are required."
         )
-
         st.stop()
 
-
-    st.success(
-        "Viscometry data detected successfully."
-    )
+    st.success("Viscometry data detected successfully.")
 
 
     # ========================================================
-    # SAMPLE INFORMATION
+    # SAMPLE SUMMARY
     # ========================================================
 
-    sample_name = Path(
-        uploaded_file.name
-    ).stem
+    sample_name = Path(uploaded_file.name).stem
 
-    if SAMPLE_COL in df.columns:
+    if SAMPLE_COL in dataframe.columns:
 
         sample_values = (
-
-            df[SAMPLE_COL]
-
+            dataframe[SAMPLE_COL]
             .dropna()
-
             .astype(str)
-
             .str.strip()
         )
 
@@ -967,134 +567,78 @@ if uploaded_file is not None:
             sample_values != ""
         ].unique()
 
-        if len(
-            sample_values
-        ) > 0:
+        if len(sample_values) > 0:
 
-            candidate = sample_values[
-                0
-            ]
+            candidate_name = sample_values[0]
 
             if (
                 "enter sample description"
-                not in candidate.lower()
+                not in candidate_name.lower()
             ):
+                sample_name = candidate_name
 
-                sample_name = candidate
-
-
-    # ========================================================
-    # MEASUREMENT RANGE
-    # ========================================================
-
-    rate_min = float(
-        df[
-            SHEAR_RATE_COL
-        ].min()
+    minimum_rate = float(
+        dataframe[SHEAR_RATE_COL].min()
     )
 
-    rate_max = float(
-        df[
-            SHEAR_RATE_COL
-        ].max()
+    maximum_rate = float(
+        dataframe[SHEAR_RATE_COL].max()
+    )
+
+    summary_columns = st.columns(3)
+
+    summary_columns[0].metric(
+        "Sample",
+        sample_name,
+    )
+
+    summary_columns[1].metric(
+        "Valid data points",
+        len(dataframe),
+    )
+
+    summary_columns[2].metric(
+        "Shear-rate range",
+        f"{minimum_rate:g}–{maximum_rate:g} s⁻¹",
     )
 
 
-    info_col1, info_col2, info_col3 = st.columns(
-        3
-    )
-
-
-    with info_col1:
-
-        st.metric(
-            "Sample",
-            sample_name
-        )
-
-
-    with info_col2:
-
-        st.metric(
-            "Valid data points",
-            len(df)
-        )
-
-
-    with info_col3:
-
-        st.metric(
-            "Shear-rate range",
-            f"{rate_min:g}–{rate_max:g} s⁻¹"
-        )
-
-
     # ========================================================
-    # DATA TABLE
+    # DATA PREVIEW
     # ========================================================
 
-    with st.expander(
-        "Show cleaned viscometry data"
-    ):
+    with st.expander("Show cleaned viscometry data"):
 
         preview_columns = [
-
             column
-
             for column in [
-
                 POINT_COL,
-
                 SHEAR_RATE_COL,
-
                 SHEAR_STRESS_COL,
-
                 VISCOSITY_COL,
-
                 TEMPERATURE_COL,
-
                 TORQUE_COL,
-
-                STEADY_STATE_COL
+                STEADY_STATE_COL,
             ]
-
-            if column in df.columns
+            if column in dataframe.columns
         ]
 
-        preview = df[
-            preview_columns
-        ].copy()
-
+        preview = dataframe[preview_columns].copy()
 
         preview = preview.rename(
-
             columns={
-
-                SHEAR_RATE_COL:
-                    "Shear rate (s⁻¹)",
-
-                SHEAR_STRESS_COL:
-                    "Shear stress (Pa)",
-
-                VISCOSITY_COL:
-                    "Viscosity (Pa·s)",
-
-                TEMPERATURE_COL:
-                    "Temperature (°C)",
-
-                TORQUE_COL:
-                    "Torque (N·m)"
+                SHEAR_RATE_COL: "Shear rate (s⁻¹)",
+                SHEAR_STRESS_COL: "Shear stress (Pa)",
+                VISCOSITY_COL: "Viscosity (Pa·s)",
+                TEMPERATURE_COL: "Temperature (°C)",
+                TORQUE_COL: "Torque (N·m)",
             }
         )
 
-
         st.dataframe(
-
             preview,
-
             use_container_width=True,
-
-            hide_index=True
+            hide_index=True,
         )
 
 
@@ -1102,381 +646,199 @@ if uploaded_file is not None:
     # ANALYSIS CRITERIA
     # ========================================================
 
-    st.subheader(
-        "Analysis criteria"
+    st.subheader("Analysis criteria")
+
+    criteria_columns = st.columns(4)
+
+    newtonian_tolerance = criteria_columns[0].number_input(
+        "Newtonian tolerance around n = 1",
+        min_value=0.01,
+        max_value=0.30,
+        value=0.05,
+        step=0.01,
     )
 
-
-    criteria1, criteria2, criteria3, criteria4 = st.columns(
-        4
+    minimum_model_r2 = criteria_columns[1].number_input(
+        "Minimum power-law R²",
+        min_value=0.50,
+        max_value=1.00,
+        value=0.95,
+        step=0.01,
     )
 
+    maximum_plateau_cv = criteria_columns[2].number_input(
+        "Maximum plateau CV (%)",
+        min_value=0.5,
+        max_value=25.0,
+        value=5.0,
+        step=0.5,
+    )
 
-    with criteria1:
+    maximum_plateau_slope = criteria_columns[3].number_input(
+        "Maximum absolute plateau slope",
+        min_value=0.01,
+        max_value=0.30,
+        value=0.05,
+        step=0.01,
+    )
 
-        newtonian_tolerance = st.number_input(
-
-            "Newtonian tolerance around n = 1",
-
-            min_value=0.01,
-
-            max_value=0.30,
-
-            value=0.05,
-
-            step=0.01,
-
-            help=(
-                "A value of 0.05 classifies "
-                "n = 0.95–1.05 as approximately Newtonian."
-            )
-        )
-
-
-    with criteria2:
-
-        minimum_r_squared = st.number_input(
-
-            "Minimum power-law R²",
-
-            min_value=0.50,
-
-            max_value=1.00,
-
-            value=0.95,
-
-            step=0.01
-        )
-
-
-    with criteria3:
-
-        maximum_cv = st.number_input(
-
-            "Maximum plateau CV (%)",
-
-            min_value=0.5,
-
-            max_value=25.0,
-
-            value=5.0,
-
-            step=0.5
-        )
-
-
-    with criteria4:
-
-        maximum_slope = st.number_input(
-
-            "Maximum absolute plateau slope",
-
-            min_value=0.01,
-
-            max_value=0.30,
-
-            value=0.05,
-
-            step=0.01,
-
-            help=(
-                "Absolute slope of log(viscosity) "
-                "versus log(shear rate)."
-            )
-        )
-
-
-    minimum_points = st.slider(
-
+    minimum_plateau_points = st.slider(
         "Minimum points in constant-viscosity range",
-
         min_value=3,
-
-        max_value=min(
-            15,
-            len(df)
-        ),
-
-        value=min(
-            5,
-            len(df)
-        )
+        max_value=min(15, len(dataframe)),
+        value=min(5, len(dataframe)),
     )
 
 
     # ========================================================
-    # POWER-LAW ANALYSIS
+    # MODEL AND CLASSIFICATION
     # ========================================================
 
-    model = power_law_fit(
-        df
-    )
+    model = power_law_fit(dataframe)
 
-
-    (
-        classification,
-        explanation
-    ) = classify_flow(
-
+    classification, explanation = classify_flow(
         model["n"],
-
         model["r2"],
-
         newtonian_tolerance,
-
-        minimum_r_squared
+        minimum_model_r2,
     )
 
-
-    # ========================================================
-    # PLATEAU ANALYSIS
-    # ========================================================
-
-    plateau = find_plateau(
-
-        df,
-
-        minimum_points,
-
-        maximum_cv,
-
-        maximum_slope
+    plateau = find_constant_viscosity_range(
+        dataframe,
+        minimum_plateau_points,
+        maximum_plateau_cv,
+        maximum_plateau_slope,
     )
 
+    st.subheader("Flow-behavior analysis")
 
-    # ========================================================
-    # FLOW BEHAVIOR
-    # ========================================================
+    result_columns = st.columns(4)
 
-    st.subheader(
-        "Flow-behavior analysis"
+    result_columns[0].metric(
+        "Classification",
+        classification,
     )
 
-
-    result1, result2, result3, result4 = st.columns(
-        4
+    result_columns[1].metric(
+        "Flow index, n",
+        f"{model['n']:.4f}",
     )
 
+    result_columns[2].metric(
+        "Consistency index, K",
+        f"{model['K']:.5f}",
+    )
 
-    with result1:
+    result_columns[2].caption("Unit: Pa·sⁿ")
 
-        st.metric(
-            "Classification",
-            classification
-        )
-
-
-    with result2:
-
-        st.metric(
-            "Flow index, n",
-            f"{model['n']:.4f}"
-        )
-
-
-    with result3:
-
-        st.metric(
-            "Consistency index, K",
-            f"{model['K']:.5f}"
-        )
-
-        st.caption(
-            "Unit: Pa·sⁿ"
-        )
-
-
-    with result4:
-
-        st.metric(
-            "Power-law R²",
-            f"{model['r2']:.4f}"
-        )
-
+    result_columns[3].metric(
+        "Power-law R²",
+        f"{model['r2']:.4f}",
+    )
 
     st.info(
-
-        f"**Power-law fit:** "
-        f"τ = {model['K']:.5f} × "
+        f"**Power-law fit:** τ = {model['K']:.5f} × "
         f"γ̇^{model['n']:.4f}. "
-
-        f"**Interpretation:** "
-        f"{explanation}"
+        f"**Interpretation:** {explanation}"
     )
-
 
     st.caption(
-
-        f"Classification applies only to "
-        f"{rate_min:g}–{rate_max:g} s⁻¹ "
-        "and depends on the selected thresholds."
+        f"The classification applies only to the measured "
+        f"{minimum_rate:g}–{maximum_rate:g} s⁻¹ range."
     )
 
 
     # ========================================================
-    # PLATEAU RESULTS
+    # CONSTANT-VISCOSITY RANGE
     # ========================================================
 
-    st.markdown(
-        "#### Approximately constant-viscosity range"
-    )
-
+    st.markdown("#### Approximately constant-viscosity range")
 
     if plateau is not None:
 
-        plateau1, plateau2, plateau3, plateau4 = st.columns(
-            4
+        plateau_columns = st.columns(4)
+
+        plateau_columns[0].metric(
+            "Detected range",
+            (
+                f"{plateau['minimum_rate']:g}–"
+                f"{plateau['maximum_rate']:g} s⁻¹"
+            ),
         )
 
+        plateau_columns[1].metric(
+            "Mean viscosity",
+            f"{plateau['mean_viscosity']:.5f} Pa·s",
+        )
 
-        with plateau1:
+        plateau_columns[1].caption(
+            f"{plateau['mean_viscosity'] * 1000:.2f} mPa·s"
+        )
 
-            st.metric(
+        plateau_columns[2].metric(
+            "Viscosity SD",
+            f"{plateau['sd_viscosity']:.5f} Pa·s",
+        )
 
-                "Detected range",
+        plateau_columns[2].caption(
+            f"CV = {plateau['cv_percent']:.2f}%"
+        )
 
-                (
-                    f"{plateau['min_rate']:g}–"
-                    f"{plateau['max_rate']:g} s⁻¹"
-                )
-            )
+        plateau_columns[3].metric(
+            "Points in range",
+            plateau["points"],
+        )
 
-
-        with plateau2:
-
-            st.metric(
-
-                "Plateau viscosity",
-
-                (
-                    f"{plateau['mean']:.5f} "
-                    f"Pa·s"
-                )
-            )
-
-            st.caption(
-
-                f"{plateau['mean'] * 1000:.2f} "
-                "mPa·s"
-            )
-
-
-        with plateau3:
-
-            st.metric(
-
-                "Plateau SD",
-
-                (
-                    f"{plateau['sd']:.5f} "
-                    f"Pa·s"
-                )
-            )
-
-            st.caption(
-
-                f"CV = "
-                f"{plateau['cv']:.2f}%"
-            )
-
-
-        with plateau4:
-
-            st.metric(
-
-                "Points in range",
-
-                plateau["points"]
-            )
-
-            st.caption(
-
-                f"Log-log slope = "
-                f"{plateau['slope']:.4f}"
-            )
-
+        plateau_columns[3].caption(
+            f"Log-log slope = {plateau['log_slope']:.4f}"
+        )
 
         st.success(
-
-            "Recommended constant-viscosity result: "
-
-            f"**{plateau['mean']:.5f} ± "
-            f"{plateau['sd']:.5f} Pa·s** "
-
-            f"over **{plateau['min_rate']:g}–"
-            f"{plateau['max_rate']:g} s⁻¹**."
+            f"Recommended constant-viscosity result: "
+            f"**{plateau['mean_viscosity']:.5f} ± "
+            f"{plateau['sd_viscosity']:.5f} Pa·s** over "
+            f"**{plateau['minimum_rate']:g}–"
+            f"{plateau['maximum_rate']:g} s⁻¹**."
         )
-
 
     else:
 
         st.warning(
-
-            "No contiguous range met all selected "
-            "plateau criteria. Report viscosity at "
-            "defined shear rates."
+            "No contiguous range met all selected criteria. "
+            "Report viscosity at defined shear rates."
         )
 
 
     # ========================================================
-    # REFERENCE SHEAR RATES
+    # REFERENCE VISCOSITIES
     # ========================================================
 
-    st.markdown(
-        "#### Viscosity at reference shear rates"
-    )
-
-
-    reference_targets = [
-        0.1,
-        1.0,
-        10.0,
-        100.0
-    ]
-
+    st.markdown("#### Viscosity at reference shear rates")
 
     reference_results = [
-
-        nearest_value(
-            df,
-            target
-        )
-
-        for target
-        in reference_targets
+        nearest_shear_rate(dataframe, target)
+        for target in [0.1, 1.0, 10.0, 100.0]
     ]
 
-
-    reference_columns = st.columns(
-        4
-    )
-
+    reference_columns = st.columns(4)
 
     for column, result in zip(
         reference_columns,
-        reference_results
+        reference_results,
     ):
 
-        with column:
+        column.metric(
+            f"At {result['target_rate']:g} s⁻¹",
+            f"{result['viscosity']:.5f} Pa·s",
+        )
 
-            st.metric(
+        column.caption(
+            f"{result['viscosity'] * 1000:.2f} mPa·s"
+        )
 
-                f"At {result['target']:g} s⁻¹",
-
-                f"{result['viscosity']:.5f} Pa·s"
-            )
-
-            st.caption(
-
-                f"{result['viscosity'] * 1000:.2f} "
-                f"mPa·s"
-            )
-
-            st.caption(
-
-                f"Measured at "
-                f"{result['rate']:g} s⁻¹"
-            )
+        column.caption(
+            f"Measured at {result['measured_rate']:g} s⁻¹"
+        )
 
 
     # ========================================================
@@ -1484,261 +846,126 @@ if uploaded_file is not None:
     # ========================================================
 
     first_viscosity = float(
-
-        df.iloc[
-            0
-        ][VISCOSITY_COL]
+        dataframe.iloc[0][VISCOSITY_COL]
     )
-
 
     last_viscosity = float(
-
-        df.iloc[
-            -1
-        ][VISCOSITY_COL]
+        dataframe.iloc[-1][VISCOSITY_COL]
     )
 
-
-    percent_change = (
-
-        (
-            last_viscosity
-            - first_viscosity
-        )
-
+    viscosity_change = (
+        (last_viscosity - first_viscosity)
         / first_viscosity
-
         * 100
     )
 
+    change_columns = st.columns(3)
 
-    full1, full2, full3 = st.columns(
-        3
+    change_columns[0].metric(
+        "Viscosity at lowest rate",
+        f"{first_viscosity:.5f} Pa·s",
     )
 
+    change_columns[1].metric(
+        "Viscosity at highest rate",
+        f"{last_viscosity:.5f} Pa·s",
+    )
 
-    with full1:
-
-        st.metric(
-
-            "Viscosity at lowest rate",
-
-            f"{first_viscosity:.5f} Pa·s"
-        )
-
-
-    with full2:
-
-        st.metric(
-
-            "Viscosity at highest rate",
-
-            f"{last_viscosity:.5f} Pa·s"
-        )
-
-
-    with full3:
-
-        st.metric(
-
-            "Full-range change",
-
-            f"{percent_change:.1f}%"
-        )
+    change_columns[2].metric(
+        "Full-range change",
+        f"{viscosity_change:.1f}%",
+    )
 
 
     # ========================================================
     # MEASUREMENT CONDITIONS
     # ========================================================
 
-    with st.expander(
-        "Measurement conditions and data checks"
-    ):
+    with st.expander("Measurement conditions and data checks"):
 
-        auxiliary_columns = st.columns(
-            4
-        )
+        condition_columns = st.columns(4)
 
         temperature_mean = np.nan
 
+        if TEMPERATURE_COL in dataframe.columns:
 
-        # ----------------------------------------------------
-        # TEMPERATURE
-        # ----------------------------------------------------
-
-        if TEMPERATURE_COL in df.columns:
-
-            temperature = df[
-                TEMPERATURE_COL
-            ].dropna()
+            temperature = dataframe[TEMPERATURE_COL].dropna()
 
             if not temperature.empty:
 
-                temperature_mean = float(
-                    temperature.mean()
+                temperature_mean = float(temperature.mean())
+
+                condition_columns[0].metric(
+                    "Mean temperature",
+                    f"{temperature_mean:.2f} °C",
                 )
 
-                temperature_sd = float(
-                    temperature.std()
+                condition_columns[0].caption(
+                    f"SD = {temperature.std():.3f} °C"
                 )
 
-                with auxiliary_columnsst.metric(
+        if GAP_COL in dataframe.columns:
 
-                        "Temperature",
-
-                        f"{temperature_mean:.2f} °C"
-                    )
-
-                    st.caption(
-
-                        f"SD = "
-                        f"{temperature_sd:.3f} °C"
-                    )
-
-
-        # ----------------------------------------------------
-        # GAP
-        # ----------------------------------------------------
-
-        if GAP_COL in df.columns:
-
-            gap = df[
-                GAP_COL
-            ].dropna()
+            gap = dataframe[GAP_COL].dropna()
 
             if not gap.empty:
 
-                with auxiliary_columnsst.metric(
+                condition_columns[1].metric(
+                    "Exported mean gap",
+                    f"{gap.mean():.4f} mm",
+                )
 
-                        "Exported mean gap",
+        if TORQUE_COL in dataframe.columns:
 
-                        f"{gap.mean():.4f} mm"
-                    )
-
-
-        # ----------------------------------------------------
-        # TORQUE
-        # ----------------------------------------------------
-
-        if TORQUE_COL in df.columns:
-
-            torque = df[
-                TORQUE_COL
-            ].dropna()
+            torque = dataframe[TORQUE_COL].dropna()
 
             if not torque.empty:
 
-                with auxiliary_columnsst.metric(
+                condition_columns[2].metric(
+                    "Torque range",
+                    (
+                        f"{torque.min():.2e}–"
+                        f"{torque.max():.2e} N·m"
+                    ),
+                )
 
-                        "Torque range",
+        if STEADY_STATE_COL in dataframe.columns:
 
-                        (
-                            f"{torque.min():.2e}–"
-                            f"{torque.max():.2e} N·m"
-                        )
-                    )
+            steady_state = dataframe[STEADY_STATE_COL].dropna()
 
+            if not steady_state.empty:
 
-        # ----------------------------------------------------
-        # STEADY STATE
-        # ----------------------------------------------------
-
-        if STEADY_STATE_COL in df.columns:
-
-            steady = df[
-                STEADY_STATE_COL
-            ].dropna()
-
-            if not steady.empty:
-
-                with auxiliary_columnsst.metric(
-
-                        "Mean steady-state value",
-
-                        f"{steady.mean():.4f}"
-                    )
-
-
-        # ----------------------------------------------------
-        # VERIFY VISCOSITY
-        # ----------------------------------------------------
+                condition_columns[3].metric(
+                    "Mean steady-state value",
+                    f"{steady_state.mean():.4f}",
+                )
 
         calculated_viscosity = (
-
-            df[
-                SHEAR_STRESS_COL
-            ]
-
-            /
-
-            df[
-                SHEAR_RATE_COL
-            ]
+            dataframe[SHEAR_STRESS_COL]
+            / dataframe[SHEAR_RATE_COL]
         )
 
-
         relative_difference = (
-
             (
                 calculated_viscosity
-
-                -
-
-                df[
-                    VISCOSITY_COL
-                ]
-
+                - dataframe[VISCOSITY_COL]
             ).abs()
-
-            /
-
-            df[
-                VISCOSITY_COL
-            ]
-
+            / dataframe[VISCOSITY_COL]
             * 100
         )
 
+        st.markdown("##### Viscosity consistency check")
 
-        st.markdown(
-            "##### Viscosity consistency check"
+        consistency_columns = st.columns(2)
+
+        consistency_columns[0].metric(
+            "Median relative difference",
+            f"{relative_difference.median():.4f}%",
         )
 
-
-        check1, check2 = st.columns(
-            2
-        )
-
-
-        with check1:
-
-            st.metric(
-
-                "Median difference",
-
-                (
-                    f"{relative_difference.median():.4f}%"
-                )
-            )
-
-
-        with check2:
-
-            st.metric(
-
-                "Maximum difference",
-
-                (
-                    f"{relative_difference.max():.4f}%"
-                )
-            )
-
-
-        st.caption(
-
-            "Viscosity is independently recalculated "
-            "as shear stress divided by shear rate and "
-            "compared with the rSpace viscosity column."
+        consistency_columns[1].metric(
+            "Maximum relative difference",
+            f"{relative_difference.max():.4f}%",
         )
 
 
@@ -1746,190 +973,98 @@ if uploaded_file is not None:
     # PLOT SETTINGS
     # ========================================================
 
-    st.subheader(
-        "Plot settings"
-    )
+    st.subheader("Plot settings")
 
+    settings_columns = st.columns(3)
 
-    settings1, settings2, settings3 = st.columns(
-        3
-    )
-
-
-    with settings1:
-
-        st.markdown(
-            "#### Text"
-        )
-
+    with settings_columnsst.markdown("#### Text")
 
         overall_title = st.text_input(
-
             "Figure title",
-
-            "Viscometry Analysis"
+            "Viscometry Analysis",
         )
-
 
         viscosity_title = st.text_input(
-
             "Viscosity-plot title",
-
-            "Viscosity Flow Curve"
+            "Viscosity Flow Curve",
         )
-
 
         stress_title = st.text_input(
-
             "Stress-plot title",
-
-            "Shear Stress Flow Curve"
+            "Shear Stress Flow Curve",
         )
-
 
         show_titles = st.checkbox(
-
             "Show plot titles",
-
-            value=True
+            value=True,
         )
 
-
-    # ========================================================
-    # AXIS SETTINGS
-    # ========================================================
-
-    with settings2:
-
-        st.markdown(
-            "#### Axis scales"
-        )
-
+    with settings_columnsst.markdown("#### Axis scales")
 
         viscosity_x_scale = st.selectbox(
-
             "Viscosity X scale",
-
-            [
-                "Linear",
-                "Logarithmic"
-            ],
-
-            index=1
+            ["Linear", "Logarithmic"],
+            index=1,
         )
-
 
         viscosity_y_scale = st.selectbox(
-
             "Viscosity Y scale",
-
-            [
-                "Linear",
-                "Logarithmic"
-            ],
-
-            index=0
+            ["Linear", "Logarithmic"],
+            index=0,
         )
-
 
         stress_x_scale = st.selectbox(
-
             "Stress X scale",
-
-            [
-                "Linear",
-                "Logarithmic"
-            ],
-
-            index=1
+            ["Linear", "Logarithmic"],
+            index=1,
         )
-
 
         stress_y_scale = st.selectbox(
-
             "Stress Y scale",
-
-            [
-                "Linear",
-                "Logarithmic"
-            ],
-
-            index=1
+            ["Linear", "Logarithmic"],
+            index=1,
         )
-
 
         show_grid = st.checkbox(
-
             "Show grid",
-
-            value=False
+            value=False,
         )
 
-
-    # ========================================================
-    # COLORS
-    # ========================================================
-
-    with settings3:
-
-        st.markdown(
-            "#### Curve appearance"
-        )
-
+    with settings_columnsst.markdown("#### Curves")
 
         viscosity_color = st.color_picker(
-
             "Viscosity color",
-
-            "#0000FF"
+            "#0000FF",
         )
-
 
         stress_color = st.color_picker(
-
             "Shear-stress color",
-
-            "#FF0000"
+            "#FF0000",
         )
-
 
         fit_color = st.color_picker(
-
             "Power-law fit color",
-
-            "#000000"
+            "#000000",
         )
-
 
         plateau_color = st.color_picker(
-
-            "Plateau highlight color",
-
-            "#90EE90"
+            "Plateau color",
+            "#90EE90",
         )
-
 
         show_markers = st.checkbox(
-
             "Show data points",
-
-            value=True
+            value=True,
         )
-
 
         show_fit = st.checkbox(
-
             "Show power-law fit",
-
-            value=True
+            value=True,
         )
 
-
         show_plateau = st.checkbox(
-
-            "Highlight detected plateau",
-
-            value=True
+            "Highlight constant-viscosity range",
+            value=True,
         )
 
 
@@ -1937,495 +1072,245 @@ if uploaded_file is not None:
     # STYLE SETTINGS
     # ========================================================
 
-    st.subheader(
-        "Style settings"
+    st.subheader("Style settings")
+
+    style_columns = st.columns(4)
+
+    title_font_size = style_columns[0].slider(
+        "Title font size",
+        8,
+        30,
+        15,
     )
 
-
-    style1, style2, style3, style4 = st.columns(
-        4
+    label_font_size = style_columns[1].slider(
+        "Axis-label font size",
+        8,
+        24,
+        15,
     )
 
-
-    with style1:
-
-        title_font_size = st.slider(
-
-            "Title font size",
-
-            min_value=8,
-
-            max_value=30,
-
-            value=15
-        )
-
-
-    with style2:
-
-        label_font_size = st.slider(
-
-            "Axis-label font size",
-
-            min_value=8,
-
-            max_value=24,
-
-            value=15
-        )
-
-
-    with style3:
-
-        tick_font_size = st.slider(
-
-            "Axis-number font size",
-
-            min_value=6,
-
-            max_value=20,
-
-            value=15
-        )
-
-
-    with style4:
-
-        legend_font_size = st.slider(
-
-            "Legend font size",
-
-            min_value=6,
-
-            max_value=20,
-
-            value=15
-        )
-
-
-    appearance1, appearance2 = st.columns(
-        2
+    tick_font_size = style_columns[2].slider(
+        "Axis-number font size",
+        6,
+        20,
+        15,
     )
 
-
-    with appearance1:
-
-        line_width = st.slider(
-
-            "Line width",
-
-            min_value=0.5,
-
-            max_value=5.0,
-
-            value=3.0,
-
-            step=0.5
-        )
-
-
-    with appearance2:
-
-        marker_size = st.slider(
-
-            "Marker size",
-
-            min_value=2,
-
-            max_value=12,
-
-            value=7
-        )
-
-
-    # ========================================================
-    # PREPARE PLOT VALUES
-    # ========================================================
-
-    shear_rate = df[
-        SHEAR_RATE_COL
-    ].to_numpy(
-        dtype=float
+    legend_font_size = style_columns[3].slider(
+        "Legend font size",
+        6,
+        20,
+        15,
     )
 
+    appearance_columns = st.columns(2)
 
-    viscosity = df[
-        VISCOSITY_COL
-    ].to_numpy(
-        dtype=float
+    line_width = appearance_columns[0].slider(
+        "Line width",
+        0.5,
+        5.0,
+        3.0,
+        0.5,
     )
 
-
-    shear_stress = df[
-        SHEAR_STRESS_COL
-    ].to_numpy(
-        dtype=float
-    )
-
-
-    if show_markers:
-
-        marker = "o"
-
-    else:
-
-        marker = None
-
-
-    # ========================================================
-    # CREATE FIGURE
-    # ========================================================
-
-    fig, axes = plt.subplots(
-
-        1,
-
+    marker_size = appearance_columns[1].slider(
+        "Marker size",
         2,
-
-        figsize=(
-            14,
-            5.5
-        )
+        12,
+        7,
     )
 
 
-    viscosity_ax = axes[
-        0
-    ]
-
-
-    stress_ax = axes[
-        1
-    ]
-
-
     # ========================================================
-    # VISCOSITY PLOT
+    # CREATE PLOTS
     # ========================================================
 
-    viscosity_ax.plot(
+    shear_rate = dataframe[SHEAR_RATE_COL].to_numpy(dtype=float)
+    viscosity = dataframe[VISCOSITY_COL].to_numpy(dtype=float)
+    shear_stress = dataframe[SHEAR_STRESS_COL].to_numpy(dtype=float)
 
+    marker = "o" if show_markers else None
+
+    figure, axes = plt.subplots(
+        1,
+        2,
+        figsize=(14, 5.5),
+    )
+
+    viscosity_axis = axes[0]
+    stress_axis = axes[1]
+
+
+    # Viscosity plot
+
+    viscosity_axis.plot(
         shear_rate,
-
         viscosity,
-
         color=viscosity_color,
-
         marker=marker,
-
         markersize=marker_size,
-
         linewidth=line_width,
-
-        label="Shear viscosity"
+        label="Shear viscosity",
     )
 
+    if show_plateau and plateau is not None:
 
-    if (
-        show_plateau
-        and
-        plateau is not None
-    ):
-
-        viscosity_ax.axvspan(
-
-            plateau[
-                "min_rate"
-            ],
-
-            plateau[
-                "max_rate"
-            ],
-
+        viscosity_axis.axvspan(
+            plateau["minimum_rate"],
+            plateau["maximum_rate"],
             color=plateau_color,
-
             alpha=0.25,
-
-            label=(
-                "Constant-viscosity range"
-            )
+            label="Constant-viscosity range",
         )
 
-
-        viscosity_ax.axhline(
-
-            plateau[
-                "mean"
-            ],
-
+        viscosity_axis.axhline(
+            plateau["mean_viscosity"],
             color=viscosity_color,
-
             linestyle="--",
-
             linewidth=2,
-
             label=(
-
                 f"Mean = "
-                f"{plateau['mean']:.5f} Pa·s"
-            )
+                f"{plateau['mean_viscosity']:.5f} Pa·s"
+            ),
         )
 
+    viscosity_axis.set_xscale(
+        "log"
+        if viscosity_x_scale == "Logarithmic"
+        else "linear"
+    )
 
-    if viscosity_x_scale == "Logarithmic":
+    viscosity_axis.set_yscale(
+        "log"
+        if viscosity_y_scale == "Logarithmic"
+        else "linear"
+    )
 
-        viscosity_ax.set_xscale(
-            "log"
-        )
-
-    else:
-
-        viscosity_ax.set_xscale(
-            "linear"
-        )
-
-
-    if viscosity_y_scale == "Logarithmic":
-
-        viscosity_ax.set_yscale(
-            "log"
-        )
-
-    else:
-
-        viscosity_ax.set_yscale(
-            "linear"
-        )
-
-
-    viscosity_ax.set_xlabel(
-
+    viscosity_axis.set_xlabel(
         "Shear rate (s⁻¹)",
-
-        fontsize=label_font_size
+        fontsize=label_font_size,
     )
 
-
-    viscosity_ax.set_ylabel(
-
+    viscosity_axis.set_ylabel(
         "Shear viscosity (Pa·s)",
-
-        fontsize=label_font_size
+        fontsize=label_font_size,
     )
-
 
     if show_titles:
-
-        viscosity_ax.set_title(
-
+        viscosity_axis.set_title(
             viscosity_title,
-
-            fontsize=title_font_size
+            fontsize=title_font_size,
         )
 
 
-    # ========================================================
-    # SHEAR-STRESS PLOT
-    # ========================================================
+    # Shear-stress plot
 
-    stress_ax.plot(
-
+    stress_axis.plot(
         shear_rate,
-
         shear_stress,
-
         color=stress_color,
-
         marker=marker,
-
         markersize=marker_size,
-
         linewidth=line_width,
-
-        label="Measured shear stress"
+        label="Measured shear stress",
     )
-
 
     if show_fit:
 
-        stress_ax.plot(
-
+        stress_axis.plot(
             shear_rate,
-
-            model[
-                "predicted"
-            ],
-
+            model["predicted"],
             color=fit_color,
-
             linestyle="--",
-
             linewidth=2,
-
             label=(
-
-                f"Power law: "
-                f"n = {model['n']:.3f}, "
-                f"R² = {model['r2']:.4f}"
-            )
+                f"Power law: n={model['n']:.3f}, "
+                f"R²={model['r2']:.4f}"
+            ),
         )
 
+    stress_axis.set_xscale(
+        "log"
+        if stress_x_scale == "Logarithmic"
+        else "linear"
+    )
 
-    if stress_x_scale == "Logarithmic":
+    stress_axis.set_yscale(
+        "log"
+        if stress_y_scale == "Logarithmic"
+        else "linear"
+    )
 
-        stress_ax.set_xscale(
-            "log"
-        )
-
-    else:
-
-        stress_ax.set_xscale(
-            "linear"
-        )
-
-
-    if stress_y_scale == "Logarithmic":
-
-        stress_ax.set_yscale(
-            "log"
-        )
-
-    else:
-
-        stress_ax.set_yscale(
-            "linear"
-        )
-
-
-    stress_ax.set_xlabel(
-
+    stress_axis.set_xlabel(
         "Shear rate (s⁻¹)",
-
-        fontsize=label_font_size
+        fontsize=label_font_size,
     )
 
-
-    stress_ax.set_ylabel(
-
+    stress_axis.set_ylabel(
         "Shear stress (Pa)",
-
-        fontsize=label_font_size
+        fontsize=label_font_size,
     )
-
 
     if show_titles:
-
-        stress_ax.set_title(
-
+        stress_axis.set_title(
             stress_title,
-
-            fontsize=title_font_size
+            fontsize=title_font_size,
         )
 
 
-    # ========================================================
-    # SHARED FIGURE STYLE
-    # ========================================================
+    # Shared appearance
 
     for axis in axes:
 
         axis.tick_params(
-
             axis="both",
-
             labelsize=tick_font_size,
-
-            direction="out"
+            direction="out",
         )
-
 
         axis.legend(
-
             frameon=False,
-
-            fontsize=legend_font_size
+            fontsize=legend_font_size,
         )
 
-
-        axis.spines[
-            "top"
-        ].set_visible(
-            False
-        )
-
-
-        axis.spines[
-            "right"
-        ].set_visible(
-            False
-        )
-
+        axis.spines["top"].set_visible(False)
+        axis.spines["right"].set_visible(False)
 
         if show_grid:
-
             axis.grid(
-
                 True,
-
                 which="both",
-
-                alpha=0.25
+                alpha=0.25,
             )
 
+    if show_titles and overall_title.strip():
 
-    if (
-        show_titles
-        and
-        overall_title.strip()
-    ):
-
-        fig.suptitle(
-
+        figure.suptitle(
             overall_title,
-
             fontsize=title_font_size,
-
-            y=1.02
+            y=1.02,
         )
 
-
-    fig.tight_layout()
+    figure.tight_layout()
 
 
     # ========================================================
-    # SHOW FIGURE
+    # DISPLAY AND DOWNLOAD
     # ========================================================
 
-    st.subheader(
-        "Viscometry plots"
-    )
-
+    st.subheader("Viscometry plots")
 
     st.pyplot(
-
-        fig,
-
-        use_container_width=True
+        figure,
+        use_container_width=True,
     )
-
-
-    # ========================================================
-    # DOWNLOAD FIGURE
-    # ========================================================
-
-    png = create_png(
-        fig
-    )
-
 
     st.download_button(
-
-        label=(
-            "Download combined plot as PNG (300 dpi)"
-        ),
-
-        data=png,
-
-        file_name=(
-            "viscometry_analysis.png"
-        ),
-
-        mime="image/png"
+        label="Download plot as PNG (300 dpi)",
+        data=create_png(figure),
+        file_name="viscometry_analysis.png",
+        mime="image/png",
     )
 
 
@@ -2433,297 +1318,148 @@ if uploaded_file is not None:
     # SUGGESTED REPORTING
     # ========================================================
 
-    st.subheader(
-        "Suggested reporting"
-    )
-
+    st.subheader("Suggested reporting")
 
     reporting_text = (
-
         f"Viscometry was performed over "
-        f"{rate_min:g}–{rate_max:g} s⁻¹. "
-
-        f"The power-law fit τ = Kγ̇ⁿ gave "
-        f"K = {model['K']:.5f} Pa·sⁿ, "
-        f"n = {model['n']:.4f}, and "
-        f"R² = {model['r2']:.4f}. "
-
-        f"Using a Newtonian tolerance of "
-        f"±{newtonian_tolerance:.2f}, "
-        f"the observed behavior was classified "
-        f"as {classification.lower()}."
+        f"{minimum_rate:g}–{maximum_rate:g} s⁻¹. "
+        f"The power-law model gave K = "
+        f"{model['K']:.5f} Pa·sⁿ, n = "
+        f"{model['n']:.4f}, and R² = "
+        f"{model['r2']:.4f}. Using a Newtonian "
+        f"tolerance of ±{newtonian_tolerance:.2f}, "
+        f"the observed behavior was classified as "
+        f"{classification.lower()}."
     )
-
 
     if plateau is not None:
 
         reporting_text += (
-
-            f" An approximately constant-viscosity "
-            f"range was identified from "
-            f"{plateau['min_rate']:g} to "
-            f"{plateau['max_rate']:g} s⁻¹, "
-
+            f" An approximately constant-viscosity range "
+            f"was identified from "
+            f"{plateau['minimum_rate']:g} to "
+            f"{plateau['maximum_rate']:g} s⁻¹, "
             f"with a mean viscosity of "
-            f"{plateau['mean']:.5f} ± "
-            f"{plateau['sd']:.5f} Pa·s "
-
-            f"(CV = "
-            f"{plateau['cv']:.2f}%)."
+            f"{plateau['mean_viscosity']:.5f} ± "
+            f"{plateau['sd_viscosity']:.5f} Pa·s "
+            f"(CV = {plateau['cv_percent']:.2f}%)."
         )
 
-
     reporting_text += (
-
-        f" Across the complete measured range, "
-        f"viscosity changed from "
-        f"{first_viscosity:.5f} Pa·s "
-        f"at {rate_min:g} s⁻¹ "
-
-        f"to "
-        f"{last_viscosity:.5f} Pa·s "
-        f"at {rate_max:g} s⁻¹."
+        f" Across the complete range, viscosity changed "
+        f"from {first_viscosity:.5f} Pa·s at "
+        f"{minimum_rate:g} s⁻¹ to "
+        f"{last_viscosity:.5f} Pa·s at "
+        f"{maximum_rate:g} s⁻¹."
     )
 
-
-    st.info(
-        reporting_text
-    )
+    st.info(reporting_text)
 
 
     # ========================================================
-    # ANALYSIS SUMMARY EXPORT
+    # CSV EXPORTS
     # ========================================================
 
     summary_rows = [
-
-        [
-            "Minimum shear rate",
-            rate_min,
-            "s-1"
-        ],
-
-        [
-            "Maximum shear rate",
-            rate_max,
-            "s-1"
-        ],
-
-        [
-            "Consistency index K",
-            model["K"],
-            "Pa s^n"
-        ],
-
-        [
-            "Flow index n",
-            model["n"],
-            "-"
-        ],
-
-        [
-            "Power-law R squared",
-            model["r2"],
-            "-"
-        ],
-
-        [
-            "Classification",
-            classification,
-            ""
-        ],
-
-        [
-            "Viscosity at minimum rate",
-            first_viscosity,
-            "Pa s"
-        ],
-
-        [
-            "Viscosity at maximum rate",
-            last_viscosity,
-            "Pa s"
-        ],
-
-        [
-            "Full-range viscosity change",
-            percent_change,
-            "%"
-        ]
+        ["Minimum shear rate", minimum_rate, "s-1"],
+        ["Maximum shear rate", maximum_rate, "s-1"],
+        ["Consistency index K", model["K"], "Pa s^n"],
+        ["Flow index n", model["n"], "-"],
+        ["Power-law R squared", model["r2"], "-"],
+        ["Classification", classification, ""],
+        ["Viscosity at minimum rate", first_viscosity, "Pa s"],
+        ["Viscosity at maximum rate", last_viscosity, "Pa s"],
+        ["Full-range viscosity change", viscosity_change, "%"],
     ]
-
 
     if plateau is not None:
 
         summary_rows.extend(
-
             [
-
                 [
-                    "Plateau minimum rate",
-                    plateau["min_rate"],
-                    "s-1"
+                    "Constant-viscosity minimum rate",
+                    plateau["minimum_rate"],
+                    "s-1",
                 ],
-
                 [
-                    "Plateau maximum rate",
-                    plateau["max_rate"],
-                    "s-1"
+                    "Constant-viscosity maximum rate",
+                    plateau["maximum_rate"],
+                    "s-1",
                 ],
-
                 [
-                    "Plateau mean viscosity",
-                    plateau["mean"],
-                    "Pa s"
+                    "Constant-viscosity mean",
+                    plateau["mean_viscosity"],
+                    "Pa s",
                 ],
-
                 [
-                    "Plateau viscosity SD",
-                    plateau["sd"],
-                    "Pa s"
+                    "Constant-viscosity SD",
+                    plateau["sd_viscosity"],
+                    "Pa s",
                 ],
-
                 [
-                    "Plateau viscosity CV",
-                    plateau["cv"],
-                    "%"
-                ]
+                    "Constant-viscosity CV",
+                    plateau["cv_percent"],
+                    "%",
+                ],
             ]
         )
 
-
-    summary_df = pd.DataFrame(
-
+    summary_dataframe = pd.DataFrame(
         summary_rows,
-
         columns=[
             "Parameter",
             "Value",
-            "Unit"
-        ]
+            "Unit",
+        ],
     )
-
-
-    summary_csv = (
-
-        summary_df
-
-        .to_csv(
-            index=False
-        )
-
-        .encode(
-            "utf-8"
-        )
-    )
-
 
     st.download_button(
-
-        "Download analysis summary as CSV",
-
-        data=summary_csv,
-
-        file_name=(
-            "viscometry_analysis_summary.csv"
-        ),
-
-        mime="text/csv"
+        label="Download analysis summary as CSV",
+        data=summary_dataframe.to_csv(
+            index=False
+        ).encode("utf-8"),
+        file_name="viscometry_analysis_summary.csv",
+        mime="text/csv",
     )
 
+    export_dataframe = dataframe.copy()
 
-    # ========================================================
-    # CLEANED DATA EXPORT
-    # ========================================================
-
-    export_df = df.copy()
-
-
-    export_df[
+    export_dataframe[
         "Power-law fitted shear stress(Pa)"
-    ] = model[
-        "predicted"
-    ]
+    ] = model["predicted"]
 
-
-    export_df[
+    export_dataframe[
         "Calculated viscosity from stress/rate(Pa s)"
     ] = (
-
-        export_df[
-            SHEAR_STRESS_COL
-        ]
-
-        /
-
-        export_df[
-            SHEAR_RATE_COL
-        ]
+        export_dataframe[SHEAR_STRESS_COL]
+        / export_dataframe[SHEAR_RATE_COL]
     )
 
-
-    export_df[
-        "Inside detected plateau"
+    export_dataframe[
+        "Inside constant-viscosity range"
     ] = False
-
 
     if plateau is not None:
 
-        plateau_mask = (
-
-            export_df[
-                SHEAR_RATE_COL
-            ].between(
-
-                plateau[
-                    "min_rate"
-                ],
-
-                plateau[
-                    "max_rate"
-                ]
-            )
+        plateau_mask = export_dataframe[
+            SHEAR_RATE_COL
+        ].between(
+            plateau["minimum_rate"],
+            plateau["maximum_rate"],
         )
 
-
-        export_df.loc[
-
+        export_dataframe.loc[
             plateau_mask,
-
-            "Inside detected plateau"
-
+            "Inside constant-viscosity range",
         ] = True
 
-
-    cleaned_csv = (
-
-        export_df
-
-        .to_csv(
-            index=False
-        )
-
-        .encode(
-            "utf-8"
-        )
-    )
-
-
     st.download_button(
-
-        "Download cleaned data with fitted values",
-
-        data=cleaned_csv,
-
-        file_name=(
-            "cleaned_viscometry_with_fit.csv"
-        ),
-
-        mime="text/csv"
+        label="Download cleaned data with fitted values",
+        data=export_dataframe.to_csv(
+            index=False
+        ).encode("utf-8"),
+        file_name="cleaned_viscometry_with_fit.csv",
+        mime="text/csv",
     )
 
-
-    # Close figure
-    plt.close(
-        fig
-    )
+    plt.close(figure)
