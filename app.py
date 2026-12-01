@@ -1127,124 +1127,150 @@ if uploaded_file is not None:
         )
 
 
-    # ========================================================
-    # AUXILIARY MEASUREMENT INFORMATION
-    # ========================================================
+   # ========================================================
+# AUXILIARY MEASUREMENT INFORMATION
+# ========================================================
 
-    with st.expander("Measurement conditions and data checks"):
+with st.expander("Measurement conditions and data checks"):
 
-        auxiliary_columns = st.columns(4)
+    auxiliary_columns = st.columns(4)
 
-        temperature_mean = np.nan
+    temperature_mean = np.nan
 
-        if TEMPERATURE_COL in df_plot.columns:
+    # ----------------------------------------------------
+    # TEMPERATURE
+    # ----------------------------------------------------
 
-            temperature = df_plot[
-                TEMPERATURE_COL
-            ].dropna()
+    if TEMPERATURE_COL in df_plot.columns:
 
-            if not temperature.empty:
+        temperature = df_plot[
+            TEMPERATURE_COL
+        ].dropna()
 
-                temperature_mean = float(
-                    temperature.mean()
-                )
+        if not temperature.empty:
 
-                temperature_sd = float(
-                    temperature.std()
-                )
-
-                with auxiliary_columnsst.metric(
-                        "Temperature",
-                        f"{temperature_mean:.2f} °C",
-                    )
-
-                    st.caption(
-                        f"SD = {temperature_sd:.3f} °C"
-                    )
-
-
-        if GAP_COL in df_plot.columns:
-
-            gap = df_plot[GAP_COL].dropna()
-
-            if not gap.empty:
-
-                with auxiliary_columnsst.metric(
-                        "Exported mean gap",
-                        f"{gap.mean():.4f} mm",
-                    )
-
-
-        if TORQUE_COL in df_plot.columns:
-
-            torque = df_plot[TORQUE_COL].dropna()
-
-            if not torque.empty:
-
-                with auxiliary_columnsst.metric(
-                        "Torque range",
-                        (
-                            f"{torque.min():.2e}–"
-                            f"{torque.max():.2e} N·m"
-                        ),
-                    )
-
-
-        if STEADY_STATE_COL in df_plot.columns:
-
-            steady = df_plot[
-                STEADY_STATE_COL
-            ].dropna()
-
-            if not steady.empty:
-
-                with auxiliary_columnsst.metric(
-                        "Mean steady-state value",
-                        f"{steady.mean():.4f}",
-                    )
-
-
-        # Verify exported viscosity = stress / rate
-        calculated_viscosity = (
-            df_plot[SHEAR_STRESS_COL]
-            / df_plot[SHEAR_RATE_COL]
-        )
-
-        relative_difference = (
-            (
-                calculated_viscosity
-                - df_plot[VISCOSITY_COL]
-            ).abs()
-            / df_plot[VISCOSITY_COL]
-            * 100
-        )
-
-        st.markdown(
-            "##### Viscosity consistency check"
-        )
-
-        check_col1, check_col2 = st.columns(2)
-
-        with check_col1:
-
-            st.metric(
-                "Median difference",
-                f"{relative_difference.median():.4f}%",
+            temperature_mean = float(
+                temperature.mean()
             )
 
-        with check_col2:
-
-            st.metric(
-                "Maximum difference",
-                f"{relative_difference.max():.4f}%",
+            temperature_sd = float(
+                temperature.std()
             )
 
-        st.caption(
-            "The app recalculates viscosity as shear stress "
-            "divided by shear rate and compares the result with "
-            "the exported rSpace viscosity."
+            with auxiliary_columns[0]:
+
+                st.metric(
+                    "Temperature",
+                    f"{temperature_mean:.2f} °C",
+                )
+
+                st.caption(
+                    f"SD = {temperature_sd:.3f} °C"
+                )
+
+
+    # ----------------------------------------------------
+    # GAP
+    # ----------------------------------------------------
+
+    if GAP_COL in df_plot.columns:
+
+        gap = df_plot[
+            GAP_COL
+        ].dropna()
+
+        if not gap.empty:
+
+            with auxiliary_columns[1]:
+
+                st.metric(
+                    "Exported mean gap",
+                    f"{gap.mean():.4f} mm",
+                )
+
+
+    # ----------------------------------------------------
+    # TORQUE
+    # ----------------------------------------------------
+
+    if TORQUE_COL in df_plot.columns:
+
+        torque = df_plot[
+            TORQUE_COL
+        ].dropna()
+
+        if not torque.empty:
+
+            with auxiliary_columns[2]:
+
+                st.metric(
+                    "Torque range",
+                    (
+                        f"{torque.min():.2e}–"
+                        f"{torque.max():.2e} N·m"
+                    ),
+                )
+
+
+    # ----------------------------------------------------
+    # STEADY-STATE VALUE
+    # ----------------------------------------------------
+
+    if STEADY_STATE_COL in df_plot.columns:
+
+        steady = df_plot[
+            STEADY_STATE_COL
+        ].dropna()
+
+        if not steady.empty:
+
+            with auxiliary_columns[3]:
+
+                st.metric(
+                    "Mean steady-state value",
+                    f"{steady.mean():.4f}",
+                )
+
+
+    # ----------------------------------------------------
+    # VISCOSITY CONSISTENCY CHECK
+    # ----------------------------------------------------
+
+    calculated_viscosity = (
+        df_plot[SHEAR_STRESS_COL]
+        / df_plot[SHEAR_RATE_COL]
+    )
+
+    relative_difference = (
+        (
+            calculated_viscosity
+            - df_plot[VISCOSITY_COL]
+        ).abs()
+        / df_plot[VISCOSITY_COL]
+        * 100
+    )
+
+    st.markdown(
+        "##### Viscosity consistency check"
+    )
+
+    check_col1, check_col2 = st.columns(2)
+
+    with check_col1:
+
+        st.metric(
+            "Median difference",
+            f"{relative_difference.median():.4f}%",
         )
 
+    with check_col2:
+
+        st.metric(
+            "Maximum difference",
+   p recalculates viscosity as shear stress "
+        "divided by shear rate and compares the result with "
+        "the exported rSpace viscosity."
+    )
 
     # ========================================================
     # PLOT SETTINGS
