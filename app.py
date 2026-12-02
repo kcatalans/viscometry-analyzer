@@ -1045,10 +1045,10 @@ maximum_plateau_cv = (
 maximum_plateau_slope = (
     st.sidebar.number_input(
         "Maximum plateau slope (% per decade)",
-        min_value=0.1,
+        min_value=0.05,
         max_value=30.0,
-        value=1.0,
-        step=1.0,
+        value=0.1,
+        step=0.05,
     )
 )
 
