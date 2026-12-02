@@ -20,10 +20,32 @@ st.set_page_config(
 
 
 # ============================================================
+# Streamlit display styling
+# ============================================================
+
+st.markdown(
+    """
+    <style>
+    div[data-testid="stMetricValue"] {
+        font-size: 1.55rem;
+        line-height: 1.2;
+    }
+
+    div[data-testid="stMetricLabel"] {
+        font-size: 0.90rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# ============================================================
 # TEXT / COLUMN NORMALIZATION
 # ============================================================
 
 def normalize(text):
+
     return (
         str(text)
         .strip()
@@ -39,10 +61,11 @@ def normalize(text):
 
 
 def compact(text):
+
     return re.sub(
         r"[^a-z0-9]+",
         "",
-        normalize(text)
+        normalize(text),
     )
 
 
@@ -51,6 +74,7 @@ def compact(text):
 # ============================================================
 
 def decode_upload(uploaded_file):
+
     raw = uploaded_file.getvalue()
 
     for encoding in (
@@ -58,8 +82,10 @@ def decode_upload(uploaded_file):
         "utf-16",
         "latin-1",
     ):
+
         try:
             return raw.decode(encoding)
+
         except UnicodeDecodeError:
             pass
 
@@ -78,7 +104,7 @@ def identify_delimiter(line):
 
     return max(
         candidates,
-        key=candidates.get
+        key=candidates.get,
     )
 
 
@@ -99,7 +125,10 @@ def is_rotational_header(line):
     )
 
 
-def looks_like_new_header(line, delimiter):
+def looks_like_new_header(
+    line,
+    delimiter,
+):
 
     if delimiter not in line:
         return False
@@ -145,7 +174,6 @@ def to_number(value):
     if not text:
         return np.nan
 
-    # European decimal comma with possible thousands separator
     if "," in text and "." in text:
 
         if text.rfind(",") > text.rfind("."):
@@ -157,6 +185,7 @@ def to_number(value):
             )
 
         else:
+
             text = text.replace(",", "")
 
     elif "," in text:
@@ -166,7 +195,7 @@ def to_number(value):
     text = re.sub(
         r"[^0-9eE+\-.]",
         "",
-        text
+        text,
     )
 
     try:
@@ -182,7 +211,7 @@ def to_number(value):
 
 def find_exact_column(
     columns,
-    quantity
+    quantity,
 ):
 
     for column in columns:
@@ -217,15 +246,15 @@ def find_exact_column(
 # MAIN KINEXUS PARSER
 # ============================================================
 
-def read_kinexus_viscometry(uploaded_file):
+def read_kinexus_viscometry(
+    uploaded_file,
+):
 
-    text = decode_upload(uploaded_file)
+    text = decode_upload(
+        uploaded_file
+    )
 
     lines = text.splitlines()
-
-    # --------------------------------------------------------
-    # Locate the actual rotational-viscometry table
-    # --------------------------------------------------------
 
     header_index = next(
         (
@@ -253,10 +282,6 @@ def read_kinexus_viscometry(uploaded_file):
         lines[header_index]
     ]
 
-    # --------------------------------------------------------
-    # Read only the selected Kinexus table
-    # --------------------------------------------------------
-
     for line in lines[
         header_index + 1:
     ]:
@@ -270,7 +295,7 @@ def read_kinexus_viscometry(uploaded_file):
 
         if looks_like_new_header(
             line,
-            delimiter
+            delimiter,
         ):
             break
 
@@ -302,10 +327,6 @@ def read_kinexus_viscometry(uploaded_file):
         how="all",
     )
 
-    # --------------------------------------------------------
-    # Find the correct columns
-    # --------------------------------------------------------
-
     rate_col = find_exact_column(
         frame.columns,
         "rate",
@@ -331,13 +352,9 @@ def read_kinexus_viscometry(uploaded_file):
 
         raise ValueError(
             "The rotational table was found, "
-            "but its three required columns "
+            "but the three required columns "
             "could not be identified."
         )
-
-    # --------------------------------------------------------
-    # Make clean analysis dataframe
-    # --------------------------------------------------------
 
     result = pd.DataFrame(
         {
@@ -377,7 +394,9 @@ def read_kinexus_viscometry(uploaded_file):
         .drop_duplicates(
             "Shear rate (s^-1)"
         )
-        .reset_index(drop=True)
+        .reset_index(
+            drop=True
+        )
     )
 
     if len(result) < 3:
@@ -391,7 +410,7 @@ def read_kinexus_viscometry(uploaded_file):
     # --------------------------------------------------------
     # Physical consistency check
     #
-    # tau = eta * shear rate
+    # tau ≈ eta * shear rate
     # --------------------------------------------------------
 
     calculated_stress = (
@@ -418,33 +437,36 @@ def read_kinexus_viscometry(uploaded_file):
         raise ValueError(
             "The selected Kinexus columns "
             "are inconsistent: shear stress "
-            "is not close to shear rate × "
-            "viscosity. Check the exported "
-            "table and units."
+            "is not close to shear rate × viscosity. "
+            "Check the exported table and units."
         )
 
-    return result, {
+    return (
+        result,
+        {
+            "header_line":
+                header_index + 1,
 
-        "header_line":
-            header_index + 1,
+            "delimiter":
+                (
+                    "tab"
+                    if delimiter == "\t"
+                    else delimiter
+                ),
 
-        "delimiter":
-            "tab"
-            if delimiter == "\t"
-            else delimiter,
+            "rate_column":
+                rate_col,
 
-        "rate_column":
-            rate_col,
+            "stress_column":
+                stress_col,
 
-        "stress_column":
-            stress_col,
+            "viscosity_column":
+                viscosity_col,
 
-        "viscosity_column":
-            viscosity_col,
-
-        "median_consistency_error":
-            median_error,
-    }
+            "median_consistency_error":
+                median_error,
+        },
+    )
 
 
 # ============================================================
@@ -454,14 +476,14 @@ def read_kinexus_viscometry(uploaded_file):
 def power_law(
     rate,
     k_value,
-    n_value
+    n_value,
 ):
 
     return (
         k_value
         * np.power(
             rate,
-            n_value
+            n_value,
         )
     )
 
@@ -472,7 +494,7 @@ def power_law(
 
 def r_squared(
     observed,
-    predicted
+    predicted,
 ):
 
     observed = np.asarray(
@@ -515,7 +537,7 @@ def r_squared(
 
 def fit_power_law(
     rate,
-    stress
+    stress,
 ):
 
     # Initial estimate from log-log regression
@@ -589,7 +611,7 @@ def fit_power_law(
 
 def fit_newtonian(
     rate,
-    stress
+    stress,
 ):
 
     viscosity = float(
@@ -619,7 +641,7 @@ def fit_newtonian(
 
 
 # ============================================================
-# HIGH-SHEAR PLATEAU DETECTION
+# IMPROVED HIGH-SHEAR PLATEAU DETECTION
 # ============================================================
 
 def detect_high_shear_plateau(
@@ -628,6 +650,8 @@ def detect_high_shear_plateau(
     min_points=5,
     max_cv=3.0,
     max_slope=5.0,
+    local_change_limit=2.0,
+    max_total_change=5.0,
 ):
 
     order = np.argsort(
@@ -635,22 +659,86 @@ def detect_high_shear_plateau(
     )
 
     x = np.asarray(
-        rate
+        rate,
+        dtype=float,
     )[order]
 
     y = np.asarray(
-        viscosity
+        viscosity,
+        dtype=float,
     )[order]
+
+    if len(x) < min_points:
+        return None
+
+    # --------------------------------------------------------
+    # Search for the first point after which viscosity
+    # becomes consistently stable.
+    #
+    # This prevents the steep low-shear region of a
+    # Newtonian fluid from being included simply because
+    # the later plateau contains many stable points.
+    # --------------------------------------------------------
 
     for start in range(
         0,
-        len(x)
-        - min_points
-        + 1,
+        len(x) - min_points + 1,
     ):
 
         candidate_x = x[start:]
         candidate_y = y[start:]
+
+        if len(candidate_y) < min_points:
+            continue
+
+        # ----------------------------------------------------
+        # Local point-to-point viscosity changes
+        # ----------------------------------------------------
+
+        local_changes = (
+            np.abs(
+                np.diff(
+                    candidate_y
+                )
+                / candidate_y[:-1]
+            )
+            * 100.0
+        )
+
+        if len(
+            local_changes
+        ) == 0:
+            continue
+
+        # ----------------------------------------------------
+        # The beginning of the proposed plateau must already
+        # be stable.
+        #
+        # Check the first four transitions where possible.
+        # ----------------------------------------------------
+
+        number_to_check = min(
+            4,
+            len(
+                local_changes
+            ),
+        )
+
+        first_changes = (
+            local_changes[
+                :number_to_check
+            ]
+        )
+
+        if np.any(
+            first_changes
+            > local_change_limit
+        ):
+            continue
+
+        # ----------------------------------------------------
+        # Mean viscosity
+        # ----------------------------------------------------
 
         mean = float(
             np.mean(
@@ -658,7 +746,13 @@ def detect_high_shear_plateau(
             )
         )
 
-        if len(candidate_y) > 1:
+        # ----------------------------------------------------
+        # Standard deviation
+        # ----------------------------------------------------
+
+        if len(
+            candidate_y
+        ) > 1:
 
             sd = float(
                 np.std(
@@ -668,13 +762,22 @@ def detect_high_shear_plateau(
             )
 
         else:
+
             sd = 0.0
 
+        # ----------------------------------------------------
+        # Coefficient of variation
+        # ----------------------------------------------------
+
         cv = (
-            100
+            100.0
             * sd
             / mean
         )
+
+        # ----------------------------------------------------
+        # Overall slope against log10(shear rate)
+        # ----------------------------------------------------
 
         slope = np.polyfit(
             np.log10(
@@ -685,20 +788,40 @@ def detect_high_shear_plateau(
         )[0]
 
         slope_percent = (
-            100
+            100.0
             * slope
             / mean
         )
+
+        # ----------------------------------------------------
+        # Total viscosity change over candidate plateau
+        # ----------------------------------------------------
+
+        total_change = (
+            100.0
+            * (
+                candidate_y[-1]
+                - candidate_y[0]
+            )
+            / candidate_y[0]
+        )
+
+        # ----------------------------------------------------
+        # Accept candidate only when all stability criteria
+        # are satisfied.
+        # ----------------------------------------------------
 
         if (
             cv <= max_cv
             and abs(
                 slope_percent
             ) <= max_slope
+            and abs(
+                total_change
+            ) <= max_total_change
         ):
 
             return {
-
                 "start":
                     float(
                         candidate_x[0]
@@ -716,11 +839,18 @@ def detect_high_shear_plateau(
                     sd,
 
                 "cv":
-                    float(cv),
+                    float(
+                        cv
+                    ),
 
                 "slope":
                     float(
                         slope_percent
+                    ),
+
+                "total_change":
+                    float(
+                        total_change
                     ),
 
                 "points":
@@ -739,13 +869,14 @@ def detect_high_shear_plateau(
 def interpolate_value(
     rate,
     values,
-    target
+    target,
 ):
 
     if (
         target < np.min(rate)
         or target > np.max(rate)
     ):
+
         return np.nan
 
     return float(
@@ -913,8 +1044,7 @@ maximum_plateau_cv = (
 
 maximum_plateau_slope = (
     st.sidebar.number_input(
-        "Maximum plateau slope "
-        "(% per decade)",
+        "Maximum plateau slope (% per decade)",
         min_value=1.0,
         max_value=30.0,
         value=5.0,
@@ -1122,7 +1252,7 @@ main_start = max(
 )
 
 viscosity_change = (
-    100
+    100.0
     * (
         viscosity[-1]
         - viscosity[main_start]
@@ -1132,7 +1262,7 @@ viscosity_change = (
 
 
 # ============================================================
-# CLASSIFICATION
+# FLOW CLASSIFICATION
 # ============================================================
 
 if (
@@ -1150,7 +1280,7 @@ elif (
     n_value
     < 1.0
     - newtonian_tolerance
-    or viscosity_change <= -10
+    or viscosity_change <= -10.0
 ):
 
     classification = (
@@ -1161,7 +1291,7 @@ elif (
     n_value
     > 1.0
     + newtonian_tolerance
-    or viscosity_change >= 10
+    or viscosity_change >= 10.0
 ):
 
     classification = (
@@ -1183,7 +1313,9 @@ st.subheader(
     "Analysis summary"
 )
 
-summary_columns = st.columns(5)
+summary_columns = (
+    st.columns(5)
+)
 
 summary_columns[0].metric(
     "Flow behavior",
@@ -1222,16 +1354,18 @@ if plateau is not None:
         f"{plateau['start']:.3g}–"
         f"{plateau['end']:.3g} s⁻¹; "
         f"mean {plateau['mean']:.5f} Pa·s; "
-        f"CV {plateau['cv']:.2f}%."
+        f"SD {plateau['sd']:.5f} Pa·s; "
+        f"CV {plateau['cv']:.2f}%; "
+        f"total change {plateau['total_change']:.2f}%."
     )
 
 else:
 
     st.warning(
         "No stable high-shear viscosity plateau "
-        "met the selected CV and slope criteria. "
-        "For a shear-thinning sample, report K, n "
-        "and viscosity at defined shear rates."
+        "met the selected stability criteria. "
+        "For a shear-thinning sample, report "
+        "K, n and viscosity at defined shear rates."
     )
 
 
@@ -1280,8 +1414,15 @@ viscosity_axis.plot(
     marker="o",
     linewidth=line_width,
     markersize=marker_size,
-    label="Measured shear viscosity",
+    label=(
+        "Measured shear viscosity"
+    ),
 )
+
+
+# ============================================================
+# SHOW DETECTED PLATEAU
+# ============================================================
 
 if plateau is not None:
 
@@ -1290,7 +1431,9 @@ if plateau is not None:
         plateau["end"],
         color="#90EE90",
         alpha=0.25,
-        label="Detected plateau",
+        label=(
+            "Detected plateau"
+        ),
     )
 
     viscosity_axis.axhline(
@@ -1303,6 +1446,7 @@ if plateau is not None:
             f"{plateau['mean']:.5f} Pa·s"
         ),
     )
+
 
 viscosity_axis.set_title(
     "Viscosity Flow Curve"
@@ -1333,23 +1477,27 @@ viscosity_axis.legend()
 
 
 # ============================================================
-# SMOOTH FITTING X VALUES
+# SMOOTH X VALUES FOR FIT
 # ============================================================
 
 if x_scale == "log":
 
-    smooth_rate = np.geomspace(
-        np.min(rate),
-        np.max(rate),
-        500,
+    smooth_rate = (
+        np.geomspace(
+            np.min(rate),
+            np.max(rate),
+            500,
+        )
     )
 
 else:
 
-    smooth_rate = np.linspace(
-        np.min(rate),
-        np.max(rate),
-        500,
+    smooth_rate = (
+        np.linspace(
+            np.min(rate),
+            np.max(rate),
+            500,
+        )
     )
 
 
@@ -1364,7 +1512,9 @@ stress_axis.plot(
     marker="o",
     linewidth=line_width,
     markersize=marker_size,
-    label="Measured shear stress",
+    label=(
+        "Measured shear stress"
+    ),
 )
 
 
@@ -1460,7 +1610,9 @@ st.pyplot(
 # DOWNLOAD PLOT
 # ============================================================
 
-image_buffer = io.BytesIO()
+image_buffer = (
+    io.BytesIO()
+)
 
 figure.savefig(
     image_buffer,
@@ -1472,9 +1624,13 @@ figure.savefig(
 image_buffer.seek(0)
 
 st.download_button(
-    label="Download plot as PNG (300 dpi)",
+    label=(
+        "Download plot as PNG (300 dpi)"
+    ),
     data=image_buffer,
-    file_name="viscometry_analysis.png",
+    file_name=(
+        "viscometry_analysis.png"
+    ),
     mime="image/png",
 )
 
@@ -1502,7 +1658,9 @@ for target_rate in (
         target_rate,
     )
 
-    if np.isfinite(value):
+    if np.isfinite(
+        value
+    ):
 
         representative_rows.append(
             {
@@ -1513,9 +1671,10 @@ for target_rate in (
                     value,
 
                 "Viscosity (mPa.s)":
-                    value * 1000,
+                    value * 1000.0,
             }
         )
+
 
 if representative_rows:
 
@@ -1533,7 +1692,7 @@ if representative_rows:
 
 
 # ============================================================
-# PROCESSED DATA AND PARSER VALIDATION
+# PROCESSED DATA AND PARSER CHECK
 # ============================================================
 
 with st.expander(
@@ -1558,7 +1717,7 @@ with st.expander(
     parser_check[
         "Stress difference (%)"
     ] = (
-        100
+        100.0
         * (
             parser_check[
                 "Calculated stress (Pa)"
@@ -1593,7 +1752,9 @@ with st.expander(
 
     residual_data[
         "Fitted stress (Pa)"
-    ] = power_predicted
+    ] = (
+        power_predicted
+    )
 
     residual_data[
         "Residual (Pa)"
@@ -1605,7 +1766,7 @@ with st.expander(
     residual_data[
         "Relative residual (%)"
     ] = (
-        100
+        100.0
         * (
             stress
             - power_predicted
